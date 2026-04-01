@@ -1,1 +1,1 @@
-# om310
+# Clent program for device OM-310
