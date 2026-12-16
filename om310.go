@@ -6,66 +6,29 @@ import (
 	"log"
 	"bytes"
 	"io"
-	//"path/filepath"
 	"time"
-	"github.com/Mikhail-go/mbus"	
-    "context"
-    influxdb2 "github.com/influxdata/influxdb-client-go/v2"
-     "github.com/influxdata/influxdb-client-go/v2/api/write"
+	"github.com/Mikhail-go/mbus"
+	"flag"	
 )
 
 var tnow time.Time  //время измерения точки iup на стороне сервера 
-var rdat Rpoint //точка {iup,t} полученная с сервера
+var rdat, rdat1 Rpoint //точка {iup,t} полученная с сервера
 var conn net.Conn // сетевое соединение с сервером по tcp
 var spwh [6]uint16 //pwh с сервера
 var sfrq [1]uint16 //frq c сервера
+var mdt mbus.Dfom //+
 var namr = [][]string {{"iF", "iS", "iN", //имена измеряемых значаний, как в документации
 			"i0F", "ioF"},
 			{"UF", "UL", "UpP", 
 			"UoP", "U0p" },
 			{"PA", "PoA", "PoJ",
 			"Pot", "PC"}}
-var fields = map[string]interface{} { //имена 1-фазных значений для influxdb2
-        "iF": 0.,
-        "iS":0.,
-        "iN":0.,
-        "UF":0.,
-        "UL":0.,
-        "PA":0.,
-        "PC":0.,
-        "Wh":0., //текущее потребление по фазам (электроэнергия)
-}
-var tfields = map[string]interface{} { //имена общих (3-х фазных) значений для influxdb2 
-        "i0F":0.,
-        "ioF":0.,
-        "UpP":0.,
-        "UoP":0.,
-        "U0P":0.,
-        "PoA":0.,
-        "PoJ":0.,
-        "Pot":0.,
-        "FFF":0., //частота тока
-        "Wht":0., //общее потребление (вычисляется как сумма фазных значений)
-}
 func main() {
-   token :=""  //токен influxdb2
-   url := "http://localhost"   //ip адрес, где база
-   client := influxdb2.NewClient(url, token)
-   org := "KP"
-   bucket := "OM310"
-    //bucket := "home"
-   writeAPI := client.WriteAPIBlocking(org, bucket)
-    tags := map[string]string{
-		"1F": "A",
-	}
-    ttags := map[string]string{
-		"3F": "OM",
-	}
-    var stags = []string {"A","B","C"}    //tags значения для фаз A,B,C 
+	var err error
 	var ticker *time.Ticker //
 	var bufd bytes.Buffer //буфер строки записи на диск
     var t0ru mbus.Dfom
-    var poolrun, tlmr, lshr, tics mbus.Dfom //флаг опроса ОМ310, интервал просмотра (мин), сдвиг просмотра(часы), интервал опроса ом (сек)
+    var polrun, tlmr, tlsr, tics mbus.Dfom //флаг опроса ОМ310, интервал просмотра (мин),интервал усреднения, интервал опроса ом (сек)
 	var rcs, rss, rerr1, rerr2 mbus.Dfom //регистры команд,состояния и регистры ошибок ОМ310
 	var jerr = [5]mbus.Dfom {{40,10000,76,19264}, {40,10000,76,19264}, {40,10000,76,19264}, {40,10000,76,19264}, {40,10000,76,19264}} // журнал аварий с начальными установками OM310
 	var frq, pwh mbus.Dfom //частота тока, потребление по фазам
@@ -75,13 +38,15 @@ func main() {
 	var bpars bytes.Buffer // формирователь буфера строки параметров
 	var parfile, txtfile  *os.File // дескрипторы для записи параметров и данных измерений на диск
 	var vs Sdfom
-	hwrk, tpwname, err := filnamFromCommand() //получаем входные параметры из командной строки
-	//if err != nil {
-	//	fmt.Println(err)
-	//	os.Exit(1)
-	//}
-    fmt.Printf ( " Файл мониторинга:%s время до завершения (часы): %d\n", tpwname, hwrk)
-	ipport := ":4545"
+	ipaddrp := flag.String("ipaddr", "127.0.0.1", "ip адрес, где запущен serv2om")
+	hwrkp := flag.Int("twrk", 3, " время работы (час) этой программы")
+	tpwnamep := flag.String("fnam", "om310dat.txt", "имя файла результатов опроса")
+	flag.Parse()
+	ipaddr := *ipaddrp
+	hwrk := *hwrkp
+	tpwname := *tpwnamep
+    fmt.Printf ( " Файл мониторинга:%s, время до завершения (часы): %d, ip сервера:%s\n", tpwname, hwrk, ipaddr)
+	ipport := ipaddr+":4545"
     	conn, err = net.Dial("tcp", ipport) 
     	if err != nil { 
         fmt.Println(err) 
@@ -93,14 +58,16 @@ func main() {
     fmt.Println ("Ошибка обмена с сервером serv2om")
     return
     }
-    err = poolrun.Gettcp(2, 1 , conn, 0) // флаг опроса
-    err = tlmr.Gettcp(3, 1 , conn, 0) // интервал просмотра
-    err = lshr.Gettcp(4, 1, conn, 0) // сдвиг просмотра
-    err = tics.Gettcp(5, 1, conn, 0) // интервал опроса
+    err = polrun.Gettcp(2, 1 , conn, 0) // сервер: флаг опроса ОМ-310
+    err = tlmr.Gettcp(3, 1 , conn, 0) // сервер: интервал просмотра (мин, график) 
+    err = tlsr.Gettcp(4, 1, conn, 0) //  сервер: интервал усреднения (сек)
+    err = tics.Gettcp(5, 1, conn, 0) // сервер: интервал опроса OM-310
     dtfs := drget(t0ru) // прошло времени от старта сервера
-   // fmt.Println("Прошло времени от старта программы serv2om: ", dtfs)
+	tpols := tlsr[0] + 1 //!
     T0r = time.Now().Add(-dtfs)  //нулевая точка отсчёта времени здесь
-    fmt.Printf (" Опрос (флаг, интервал): [%v %v], просмотр (сдвиг, интервал) : [%v %v]\n", poolrun[0], tics[0], lshr[0], tlmr[0])
+    fmt.Println(" Параметры, полученные с сервера Serv2om:")
+    fmt.Printf (" Флаг опроса, интервал опроса ОМ-310:[%v %v],интервал для графика [%v] мин,интервал усреднения [%v] сек\n", polrun[0], tics[0], tlmr[0], tlsr[0])
+    fmt.Printf(" Старт сервера serv2om %v назад\n", dtfs.Round(time.Second))
 	err = rss.Gettcp(240, 1, conn, 1)  //прочитали регистр состояния прямо из Ома
 	if err != nil {
 	fmt.Println(err)
@@ -127,7 +94,6 @@ func main() {
 		}
     _ = pause("Пауза - нажмите Enter", ccmd)
 	fnametxt := tpwname
-	//fnametxt += ".txt"
 	if txtfile, err = os.Create(fnametxt); err != nil {
 			log.Fatal(err)
 		}
@@ -161,8 +127,8 @@ func main() {
 			done <- true
 			}()
 	//-
-	ticker = time.NewTicker(time.Duration(tics[0]) * time.Second)  // создание канала таймера тиков и запуск тикера
-	defer ticker.Stop()
+	    ticker = time.NewTicker(time.Duration(tpols) * time.Second)  // создание канала таймера тиков и запуск тикера
+	    defer ticker.Stop()
 	legenda ()
   	for {
 		select {
@@ -173,48 +139,21 @@ func main() {
 		        return	//завершение работы
 
 		//ожидания по каналам таймера и клавиатуры независимы !
-		    case  <-ticker.C:    
-                if poolrun[0] == 0 { break}  // опрос выключен  
-                err := getdat(conn) //прочитали точку в rdat
+		    case  <-ticker.C:
+			if (tpols != tlsr[0] +1) || tpols < 10 {
+				tpols = tlsr[0] +1
+				ticker.Stop()
+   				if tpols < 10 { break}
+				ticker = time.NewTicker(time.Duration(tpols) * time.Second)
+			}	      
+                err := getdat(conn, &rdat, 0) //прочитали точку в rdat
                     if err != nil {
                     fmt. Println( " Нет данных от сервера")
                     return
-                     }
-                tnow = T0r.Add(rdat.Tr) // абсолютное время измерения текущей точки на стороне сервера serv2om 
-                //deb fmt.Println(tnow)       
-        // добавляем частоту тока, и потребление электроэнергии
-                sfrq[0] = rdat.Dr[1][4][1] //частота тока
-                spwh[0], spwh[1] = rdat.Dr[2][1][1], rdat.Dr[2][1][2] //фаза А
-                spwh[2], spwh[3] = rdat.Dr[2][2][1], rdat.Dr[2][2][2] //фаза В
-                spwh[4], spwh[5] = rdat.Dr[2][3][1], rdat.Dr[2][3][2] //фаза с
-                Rpwh = Rint32(spwh[0:], 0.1, 6) 
-			    Rfrq = Rint16(sfrq[0:], 0.1)
-        //- работаем с базой
-                tfields["FFF"] = Rfrq[0]    //частота тока
-                tfields["Wht"] = Rpwh[0] + Rpwh[1] + Rpwh[2] //полная электроэнергия
-                for k, tg := range stags {  //цикл по фазам А, В и С
-                tags["1F"] = tg
-                fieldsval(k)
-                fields["Wh"] = Rpwh[k]
-                point := write.NewPoint("om310_tst", tags, fields, tnow)   // формируем point с данными для выбранной фазы 
-                err := writeAPI.WritePoint(context.Background(), point) // и пишем его в базу 
-                    if err != nil {
-        		    fmt.Println("Ошибка записи в базу!")
-                    break
-	                }
-                }
-                point := write.NewPoint("om310_tst", ttags, tfields, tnow) //формируем point 3-фазных (общих) данных
-                err = writeAPI.WritePoint(context.Background(), point)  //и пишем в базу
-                if err != nil {
-        		fmt.Println("Ошибка записи в базу")
-                //break
-	            }
-    //- текстовые данные текущей точки
-                vs.Vfromsrv(rdat)
+                     } 
+            //- текстовые данные текущей точки
+                vs.Vfromsrv(&rdat)
 				bufd.WriteString(fmt.Sprintf ("%s\n",vs)) //
-                tpwh := make([]float64,1)
-                tpwh[0] = Rpwh[0] + Rpwh[1] + Rpwh[2]
-                bufd.WriteString(fmt.Sprintf ("Pw*h%.1f TPw*h%.1f FFF%.1f\n", Rpwh , tpwh, Rfrq))
 				bufd.WriteTo (wtxt)	//пишем на диск	
 	//ждём ввода строки с клавиатуры через канал ccmd	
 		    case cm := <-ccmd :
@@ -230,27 +169,31 @@ func main() {
 			        return
     //--------------------------------------------------------------------------------
                 case 'r' :
-                        scp := fmt.Sprintf("Флаг опроса: = %d, диапазон [%d:%d],новое значение?", poolrun[0], 0, 1)
-                        x, erx := getnm (scp, ccmd, poolrun[0], 0, 1)
-                             if erx != nil {
-                            //fmt.Println(erx) //ввели не то
-                            break 
-                    }
-                    poolrun[0] = uint16(x)
-                    //fmt.Println(poolrun)
-                    err = mbus.Puttcp(2, poolrun[0], conn, 0)
+                        scp := fmt.Sprintf("Флаг опроса: = %d, диапазон [%d:%d],новое значение?", polrun[0], 0, 1)
+                        x, erx := getnm (scp, ccmd, polrun[0], 0, 1)
+                             if erx != nil { goto brk }
+                    polrun[0] = uint16(x)
+                    err = mbus.Puttcp(2, polrun[0], conn, 0)
                     scp = fmt.Sprintf("Интервал просмотра (минуты): = %d, диапазон [%d:%d],новое значение?", tlmr[0], 10, 360 * 24)
                     x, erx = getnm (scp, ccmd, tlmr[0], 10, 360 * 24)
-                        if erx != nil { break }
+                        if erx != nil { goto brk }
                     tlmr[0] = uint16(x)
-                    //fmt.Println(tlmr)
                     err = mbus.Puttcp(3, tlmr[0], conn, 0)
-                    scp = fmt.Sprintf("Сдвиг начала просмотра (часы): = %d, диапазон [%d:%d],новое значение?",  lshr[0], 0, 360 * 24 * 6)
-                    x, erx = getnm (scp, ccmd, lshr[0], 0, 360 *24 *6)
-                    if erx != nil { break }
-                    lshr[0] = uint16(x)
-                //fmt.Println(lshr)
-                     err = mbus.Puttcp(4, lshr[0], conn, 0) 
+                    scp = fmt.Sprintf("Интервал усреднения (сек): = %d, диапазон [%d:%d],новое значение?",  tlsr[0], 0, 360)
+                    x, erx = getnm (scp, ccmd, tlsr[0], 0, 360)
+                    if erx != nil { goto brk }
+                    tlsr[0] = uint16(x)
+                     err = mbus.Puttcp(4, tlsr[0], conn, 0)
+ 		scp = fmt.Sprintf("Интервал опроса ОМ-310 (сек): = %d, диапазон [%d:%d],новое значение?",  tics[0], 1, 60)
+		x, erx = getnm (scp, ccmd, tics[0], 1, 60 )
+         brk:           if erx != nil {
+			fmt.Println(erx)
+			legenda()			
+ 			break
+			}
+                    tics[0] = uint16(x)
+                    err = mbus.Puttcp(5, tics[0], conn, 0)
+//-------------------------
                     legenda()   
 		//-----------------------------------------------------------------------------
 			    case 'l' :
@@ -290,8 +233,8 @@ func main() {
                 legenda()
 		//-------------------------------------------------------------------------------------------------
 		    case 'p' :
-                poolrun[0] = 0
-                err = mbus.Puttcp(2, poolrun[0], conn, 0) //на всякий случай выключаем на сервере автомата опроса чтобы не мешал 
+                polrun[0] = 0
+                err = mbus.Puttcp(2, polrun[0], conn, 0) //на всякий случай выключаем на сервере автомата опроса чтобы не мешал 
 			    a, err := getn ("Адрес параметра?:", ccmd)
 			       if (err != nil) {
 			                fmt.Println(" Ошибка ввода ")
@@ -343,8 +286,8 @@ func main() {
 			            } //
 			        legenda()
                     }
-            poolrun[0] = 1
-            err = mbus.Puttcp(2, poolrun[0], conn, 0) //снова включаем на сервере автомата опроса ом
+            polrun[0] = 1
+            err = mbus.Puttcp(2, polrun[0], conn, 0) //снова включаем на сервере автомата опроса ом
 		//----------------------------------------------------------------------------		
 			case 'c' :
 			err = mbus.Puttcp(239, 1 , conn, 1) //команда записи 1 в рег. 239 (сброс счётчиков электроэнергии)
@@ -405,13 +348,47 @@ func main() {
                 break //
 		//--------------------------------------------------------------------------------------
 			case 'm' :   //
+                	nka := uint16(11)
 			    for i :=0; i <3; i++ {
 			        for j :=0; j <5; j++ {
-fmt.Printf("%s max %.1f:%s\n   min %.1f:%s\n", namr[i][j], vfs(i,j, Max.D[i][j]), bsdsec(Max.T[i][j]), vfs(i,j,Min.D[i][j]), bsdsec(Min.T[i][j]))
+                        		for k, _ := range(Max.D[i][j]) {
+                           		 err = mdt.Gettcp (nka, 10, conn, 0)	//get max,min points from serv2om
+                            		Max.D[i][j][k] = mdt[0]
+                            		Max.T[i][j][k] = drget(mdt[1:])
+                            		Min.D[i][j][k] = mdt[5]
+                            		Min.T[i][j][k] = drget(mdt[6:])
+                           		 nka++
+                       			 }
+    fmt.Printf("%s max %.1f:%s\n   min %.1f:%s\n", namr[i][j], vfs(i,j, Max.D[i][j]), bsdsec(Max.T[i][j]), vfs(i,j,Min.D[i][j]), bsdsec(Min.T[i][j]))
 			        }
 			    }
 			_ = pause("Пауза - нажмите Enter", ccmd)
             legenda()
+			case 't':
+                cnth := 1
+                scp := fmt.Sprintf("#Часов назад для выгрузки: = %d, диапазон [%d:%d],новое значение?", cnth, 1, 100)
+                        x, erx := getnm (scp, ccmd, uint16(cnth), 1, 100)
+                             if erx != nil {
+                                legenda() 
+                                break
+                             }
+                cnth = int(x)
+                nelm := int(3600 / tlsr[0]) // #элементов в час
+				for  i := 0; i < cnth * nelm; i++ {
+					err := getdat(conn, &rdat1, 10) //
+                    			if err != nil {
+                    			fmt. Println(err)
+                    			break
+					            }
+				    vs.Vfromsrv(&rdat1)
+				    bufd.WriteString(fmt.Sprintf ("%s\n",vs)) //
+				    bufd.WriteTo (wtxt)	//пишем на диск	
+                        if ((i+1) % 10) ==0 {
+                        fmt.Printf ("Выгружаем из ВКБ... %d \r", i+1) 
+                            }
+                }
+                fmt.Println()
+                legenda()	
 		//---------------------------------------------------------------------------------------					
 			default :
             fmt.Println ("Не верная команда!")
@@ -420,24 +397,7 @@ fmt.Printf("%s max %.1f:%s\n   min %.1f:%s\n", namr[i][j], vfs(i,j, Max.D[i][j])
 		}  //закрывам select
 	}	//закрываем for
 
-}
-func filnamFromCommand() (hx int, outfilename string, err error) {
-	//if len(os.Args) == 1 {
- //err = fmt.Errorf("Формат команды:%s [время работы (часы)][имя выходного файла]", filepath.Base(os.Args[0]))
-//		return 0, "", err
-//	}
-	outfilename = "/dev/null" //имя выходного файла данных по умолчанию
-	hx = 240 // время до штатного завершенмя работы (часы)
-    if len(os.Args) ==1 { return hx, outfilename, nil}
-	switch na := len(os.Args); na >1 {    
-		case na == 2 :
-			fmt.Sscanf(os.Args[1], "%v", &hx)
-		case na == 3 :
-		    fmt.Sscanf(os.Args[1], "%v", &hx)
-		    outfilename = os.Args[2]
-	}
-	return hx, outfilename, nil
-}
+ }
 func pause(s string, ccmd chan string) byte {
 	var b byte
 	fmt.Printf("%s", s)
@@ -475,16 +435,17 @@ func getnm(s string, ccmd chan string, x, min, max uint16) (n uint16, err error)
 func legenda() {
 	var s bytes.Buffer
 	s.WriteString("Команды управления:\n")
-	s.WriteString("a - просмотр всех параметров \n")
-	s.WriteString("p - изменение значения внутреннего параметра ОМ310 по заданному адресу \n")
-	s.WriteString("o - значения параметров ОМ310, отличающиеся от заводских \n")
-	s.WriteString("c - сбросить счётчик электроэнергии в ОМ310 \n")
+	s.WriteString("a - просмотр всех параметров ОМ-310\n")
+	s.WriteString("p - изменение значения внутреннего параметра ОМ-310 по заданному адресу \n")
+	s.WriteString("o - значения параметров ОМ-310, отличающиеся от заводских \n")
+	s.WriteString("c - сбросить счётчик электроэнергии в ОМ-310 \n")
 	s.WriteString("z - отключить нагрузку \n")
 	s.WriteString("l - включить нагрузку \n")
 	s.WriteString("x - содержимое регистров счётчика электроэнергии,состояния и регистра команд \n")	
-	s.WriteString("v - измеренные значения (токи , напряжения, мощности) \n")
+	s.WriteString("v - текущие измерения ОМ-310 (токи , напряжения, мощности) \n")
 	s.WriteString("m - максимумы и минимумы измерений за всё время мониторинга \n")
-    s.WriteString("r - изменение параметров мониторинга на стороне сервера (serv2om) \n")
+	s.WriteString("t - сохранение данных из буфера мониторинга в файл \n")
+    s.WriteString("r - изменение параметров мониторинга на сервере serv2om) \n")
   	s.WriteString("q - выход \n")
 	fmt.Printf ("%s",s.String())
 }
@@ -505,16 +466,16 @@ func omstprn(conn net.Conn) {
 func vfs(i int, j int, xs mbus.Dfom) []float64 {
 	var rs []float64
 	for _, x := range(xs) {
-	r := float64(x) * Fdiup[i][j] // /float64(diup[i][j])     // 
+	r := float64(x) * Fdiup[i][j] //реальное значение измерения
 	rs = append(rs, r)
 	}
 	return rs 
-}
+ }
 func bsdsec (t []time.Duration) string {
 	var s bytes.Buffer
 	s.WriteString("[")
 	for _, x := range(t) {
-    sx := fmt.Sprintf("%s ", T0r.Add(x).Format("15:04:05"))
+    sx := fmt.Sprintf("%s%s", T0r.Add(x).Format("2006-Jan-02 15:04:05"), "|")
 	s.WriteString(sx)
 	}
 	s.WriteString("]")
@@ -525,21 +486,13 @@ func sumf(rf []float64) []float64 {
 	s[0] = rf[0] + rf[1] + rf[2]
 	return s
 }
-func fieldsval(k int) {
-        for i:=0; i<3;i++ {
-                for j:=0; j<5;j++ {
-                nv := len(Max.D[i][j][0:]) //nv= 1 (общие не фазные значания) или nv= 3 (значения по 3 фазам)
-                if nv == 3 {fields[namr[i][j]] = float64(rdat.Dr[i][j][k]) * Fdiup[i][j]}
-                if nv == 1 {tfields[namr[i][j]] = float64(rdat.Dr[i][j][0]) * Fdiup[i][j]}
-                }
-        }
-}
-func getdat(conn net.Conn) error {
+func getdat(conn net.Conn, dt *Rpoint, adr uint16) error {
     //var x uint16
     var ub mbus.Dfom 
-    var err error   
+    var err error
     iu := 0
-     err = ub.Gettcp(0, 49, conn, 0) //считываем 98 байт (последний Rdt )
+     err = ub.Gettcp(adr, 49, conn, 0) //считываем 98 байт (последний Rdt )
+	if len(ub) < 49 { err = fmt.Errorf("%s", "EOD") } //конец данных 
         if err  != nil {
             return err
         }
@@ -547,7 +500,8 @@ func getdat(conn net.Conn) error {
         for i:= 0; i < 3; i++ {
             for j:=0; j <5; j++ {
                 for k:=0; k <3 ; k++ {
-                rdat.Dr[i][j][k] = ub[iu]    //        
+		(*dt).Dr[i][j][k] = ub[iu]
+             //   rdat.Dr[i][j][k] = ub[iu]    //        
                 iu++            
                  }
             }
@@ -564,23 +518,7 @@ func getdat(conn net.Conn) error {
         ib++
         ib++
         }
-    rdat.Tr = time.Duration(b2int64(b[0:]))
-    for i:= 0; i < 3; i++ {
-            for j:=0; j <5; j++ {
-                for k, max := range Max.D[i][j] {
-                    x := rdat.Dr[i][j][k] 
-                    if x > max {
-                     Max.D[i][j][k] = x
-                     Max.T[i][j][k] = rdat.Tr
-                    }
-                    min := Min.D[i][j][k]
-                    if x < min {
-                     Min.D[i][j][k] = x
-                     Min.T[i][j][k] = rdat.Tr
-                    }                   
-                }
-            }
-     }
+	(*dt).Tr = time.Duration(b2int64(b[0:]))
     return nil
 }
 func b2int64(b []byte) uint64 {

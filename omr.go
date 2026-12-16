@@ -240,48 +240,61 @@ func u21(ix []uint16) (x16 []uint16) {
 	return x16
 }
 //- формируем данные текущей точки tiup в строку
-func (p *Sdfom) Vfromsrv(rp Rpoint) {
-//	var er error
-	var st, si, sU, sP  string //строки для вывода данных (время, ток, напряжение, мощность)  
-//-- Измеряемые величины ОМ310
-	var iF, iS, iN, iF0, ioP []uint16  // фазные токи, средние, максимальные (по фазам), нулевой и обратной последовательности 
-	var UF, UL, UpP, UoP, UnP []uint16 // фазные и линейные напряжения, прямая, обратная и нулевая поледоватеоьность
-	var Pot, PoA, PoJ, PA, PC []uint16 // мощности полная, активная, реактивная, активная по фазам, косинус фи по фазам
-    iF = datu(0, 0 , 3, &rp)
-    iS = datu(0, 1 , 3, &rp)
-    iN = datu(0, 2 , 3, &rp)
-    iF0 = datu(0, 3, 1, &rp)
-    ioP = datu(0, 4 , 1, &rp)
-	UF = datu(1, 0 , 3, &rp)
-    UL = datu(1, 1 , 3, &rp)
-    UpP = datu(1, 2 , 1, &rp)
-    UoP = datu(1, 3 , 1, &rp) 
-    UnP = datu(1, 4 , 1, &rp)
-    PA = datu(2, 0 , 3, &rp)
-	PoA = datu(2, 1 , 1, &rp) // полная активная мощность
-	PoJ = datu(2, 2 , 1, &rp) // реактивная мощность
-    Pot = datu(2, 3 , 1, &rp) //полная мощность
-	PC = datu(2, 4 , 3, &rp) //косинус фи по фазам 
+func (p *Sdfom) Vfromsrv(rp *Rpoint) {
+    var frq [1]uint16
+    var pwh [6]uint16
+    var rfrq, rpwh []float64 //частота тока и энерго-потребление по фазам 
+	var st, si, sU, sP, sfe  string //строки для вывода данных (время, ток, напряжение, мощность)  
+	var riF, riS, riN, riF0, rioP []float64  // фазные токи, средние, максимальные (по фазам), нулевой и обратной последовательности 
+	var rUF, rUL, rUpP, rUoP, rUnP []float64 // фазные и линейные напряжения, прямая, обратная и нулевая поледоватеоьность
+	var rPot, rPoA, rPoJ, rPA, rPC []float64 // мощности полная, активная, реактивная, активная по фазам, косинус фи по фазам
+    riF = datu(0, 0 , 3, rp)
+    riS = datu(0, 1 , 3, rp)
+    riN = datu(0, 2 , 3, rp)
+    riF0 = datu(0, 3, 1, rp)
+    rioP = datu(0, 4 , 1, rp)
+	rUF = datu(1, 0 , 3, rp)
+    rUL = datu(1, 1 , 3, rp)
+    rUpP = datu(1, 2 , 1, rp)
+    rUoP = datu(1, 3 , 1, rp) 
+    rUnP = datu(1, 4 , 1, rp)
+    rPA = datu(2, 0 , 3, rp)
+	rPoA = datu(2, 1 , 1, rp) // полная активная мощность
+	rPoJ = datu(2, 2 , 1, rp) // реактивная мощность
+    rPot = datu(2, 3 , 1, rp) //полная мощность
+	rPC = datu(2, 4 , 3, rp) //косинус фи по фазам
+// добавляем частоту тока, и потребление электроэнергии
+                frq[0] = (*rp).Dr[0][4][1] //частота тока rdat.Dr
+                pwh[0], pwh[1] = (*rp).Dr[1][2][1], (*rp).Dr[1][2][2] //фаза А
+                pwh[2], pwh[3] = (*rp).Dr[1][3][1], (*rp).Dr[1][3][2] //фаза В
+                pwh[4], pwh[5] = (*rp).Dr[1][4][1], (*rp).Dr[1][4][2] //фаза с
+                rpwh = Rint32(pwh[0:], 0.1, 6) 
+		rfrq = Rint16(frq[0:], 0.1)
+		rpwht := make([]float64, 1)
+		rpwht[0] = rpwh[0] + rpwh[1] + rpwh[2] 
+ // вывод результатов
     st = fmt.Sprintf ("%s]\n",T0r.Add(rp.Tr).Round(time.Second).Format("2006-01-02 15:04:05"))
-	//si = fmt.Sprintf ("iF%.1f iS%.1f iN%.1f iF0%.1f ioP%.1f \n", riF, riS, riN, riF0, rioP)
-	si = fmt.Sprintf ("iF%d iS%d iN%d iF0%d ioP%d\n", iF, iS, iN, iF0, ioP)
-	sU = fmt.Sprintf ("UF%d UL%d UpP%d UnP%d UoP%d\n", UF, UL, UpP, UnP, UoP)
-	//sP = fmt.Sprintf ("PA%.1f PoA%.1f PoJ%.1f Pot%.1f PC%.1f \n", rPA, rPoA, rPoJ, rPot, rPC)
-	sP = fmt.Sprintf ("PA%d PoA%d PoJ%d Pot%d PC%d\n", PA, PoA ,PoJ ,Pot ,PC)
+	si = fmt.Sprintf ("iF%.1f iS%.1f iN%.1f iF0%.1f ioP%.1f\n", riF, riS, riN, riF0, rioP)
+	//si = fmt.Sprintf ("iF%d iS%d iN%d iF0%d ioP%d\n", iF, iS, iN, iF0, ioP)
+	sU = fmt.Sprintf ("UF%.0f UL%.0f UpP%.0f UnP%.0f UoP%.0f\n", rUF, rUL, rUpP, rUnP, rUoP)
+	sP = fmt.Sprintf ("PA%.1f PoA%.1f PoJ%.1f Pot%.1f PC%.1f\n", rPA, rPoA, rPoJ, rPot, rPC)
+    sfe = fmt.Sprintf("FFF%.1f PW*h%.1f tPW*h%.1f \n", rfrq, rpwh, rpwht)
+	//sP = fmt.Sprintf ("PA%d PoA%d PoJ%d Pot%d PC%d\n", PA, PoA ,PoJ ,Pot ,PC)
 	ara := *p
 	if len(ara) > 0 { *p = ara[:0] } //сброс в начало среза
 	*p = append (*p, st)
 	*p = append (*p, si)
 	*p = append (*p, sU)
 	*p = append (*p, sP)
+    *p = append (*p,sfe)
 }
-func datu(i ,j, nk int, rpa *Rpoint) []uint16 {
-    var xu []uint16
+func datu(i ,j, nk int, rpa *Rpoint) []float64 {
+    var rx []float64
     for k :=0; k < nk; k++ {
     xr := *rpa
-    x := xr.Dr[i][j][k]
-    xu = append(xu, x)
+    x := float64(xr.Dr[i][j][k]) * Fdiup[i][j]
+    rx = append(rx, x)
     }
-    return xu
+    return rx
 }
 
