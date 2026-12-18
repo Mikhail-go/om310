@@ -319,8 +319,8 @@ func main() {
 			        t := int32(jerr[i][2])
 			        t <<= 16
 			        t = t + int32(jerr[i][3]) //время
-			        rv := float64(v)
-			        if nc < 2 { rv = 0.1*rv}
+			        rv := float64(v)   
+			        if nc < 6  { rv = 0.1 *rv } // для мощностей и токов (сотни ватт или десятки ампер в киловаты или амперы)
 	                fmt.Printf ("[%d]:%s значение =%.1f время срабатывания %d (мин от вкл.)\n", nc, Cerrnam[nc], rv, t)			
 			     }
             _ = pause("Пауза - нажмите Enter", ccmd)

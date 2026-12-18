@@ -163,7 +163,7 @@ func (p *Sdfom) Valfrom310(conn net.Conn) {
     rPot := Rint16(Rp.Dr[2][3][0:1], Fdiup[2][3])  
 	er = PC.Gettcp(132, 3, conn, 1) // косинус фи по фазам
 	drmaxmin(2, 4, PC)
-    rPC := Rint16(Rp.Dr[2][4][:3], Fdiup[2][3])
+    rPC := Rint16(Rp.Dr[2][4][:3], Fdiup[2][4])
     er = Pwh.Gettcp(90, 6, conn, 1) // электроэнергия (активная) по фазам
 	rPwh := Rint32(Pwh, 0.1, 6)
     er = Frq.Gettcp(138, 1, conn, 1)
